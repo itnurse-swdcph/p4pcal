@@ -23,7 +23,7 @@ declare
   pend int;
   calendar_work_days numeric := 0;
 begin
-  if public.my_role() not in ('committee','admin','head')
+  if not coalesce(public.my_role() in ('committee','admin','head'), false)
      and coalesce(current_setting('request.jwt.claim.role', true), '') <> 'service_role' then
     raise exception 'ไม่มีสิทธิ์ดูผลการคำนวณ';
   end if;
