@@ -129,6 +129,33 @@ Deno.serve(async (req) => {
       return json({ success: true, id: data.id })
     }
 
+    if (action === 'memo_history') {
+      requirePin()
+      await getUnit()
+      const month = String(body.month || '')
+      if (!/^\\d{4}-\\d{2}-01$/.test(month)) throw new Error('รูปแบบเดือนไม่ถูกต้อง')
+      const { data, error } = await admin.from('p4p_payment_memos').select('*')
+        .eq('unit_id', unitId).eq('month', month).order('updated_at', { ascending: false })
+      if (error) throw error
+      return json({ memos: data || [] })
+    }
+
+    if (action === 'memo_signers') {
+      requirePin()
+      const unit = await getUnit()
+      const [unitStaff, groupStaff] = await Promise.all([
+        admin.from('staff_directory').select('prefix,first_name,last_name,position,org_role,unit_name,nursing_group,extra_unit_names,extra_nursing_group_names')
+          .eq('active', true).eq('unit_name', unit.name),
+        admin.from('staff_directory').select('prefix,first_name,last_name,position,org_role,unit_name,nursing_group,extra_unit_names,extra_nursing_group_names')
+          .eq('active', true).eq('nursing_group', unit.parent_group || ''),
+      ])
+      if (unitStaff.error) throw unitStaff.error
+      if (groupStaff.error) throw groupStaff.error
+      const signers = [...(unitStaff.data || []), ...(groupStaff.data || [])]
+      const unique = new Map(signers.map((x: any) => [String(x.prefix || '') + x.first_name + '|' + x.last_name, x]))
+      return json({ signers: [...unique.values()].filter((x: any) => /หัวหน้างาน|หัวหน้ากลุ่มงาน|หัวหน้าพยาบาล|ภารกิจด้านการพยาบาล/.test(String(x.org_role || ''))) })
+    }
+
     if (action === 'save_memo') {
       requirePin()
       const unit = await getUnit()
@@ -136,13 +163,19 @@ Deno.serve(async (req) => {
       const month = String(body.month || '')
       if (!/^\d{4}-\d{2}-01$/.test(month)) throw new Error('รูปแบบเดือนไม่ถูกต้อง')
       const payload = {
-        created_by: null, updated_by: null, unit_id: unitId, unit_name: unit.name,
-        group_name: unit.parent_group || '', month, doc_no: String(m.doc_no || '') || null,
-        memo_date: String(m.memo_date || '') || null, amount: Number(m.amount || 0),
-        title: 'ขออนุมัติเบิกจ่ายเงินค่าตอบแทนตามผลการปฏิบัติงาน (ฉ.12)',
-        payload: { bodyText: String(m.body || ''), authorName: '', groupHeadName: '', month },
+        unit_name: unit.name, group_name: unit.parent_group || '', unit_id: unitId, month,
+        doc_no: String(m.doc_no || '') || null, memo_date: String(m.memo_date || '') || null,
+        amount: Number(m.amount || 0), title: String(m.title || 'ขออนุมัติเบิกจ่ายเงินค่าตอบแทนตามผลการปฏิบัติงาน (ฉ.12)'),
+        payload: m.payload && typeof m.payload === 'object' ? m.payload : { bodyText: String(m.body || '') },
       }
-      const { data, error } = await admin.from('p4p_payment_memos').insert(payload).select('id').single()
+      const memoId = String(body.id || m.id || '')
+      if (memoId) {
+        const { data, error } = await admin.from('p4p_payment_memos').update({ ...payload, updated_by: null, updated_at: new Date().toISOString(), revision: undefined })
+          .eq('id', memoId).eq('unit_id', unitId).select('id').single()
+        if (error) throw error
+        return json({ success: true, id: data.id })
+      }
+      const { data, error } = await admin.from('p4p_payment_memos').insert({ ...payload, created_by: null, updated_by: null }).select('id').single()
       if (error) throw error
       return json({ success: true, id: data.id })
     }
