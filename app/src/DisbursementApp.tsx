@@ -1,0 +1,172 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Building2, ClipboardList, Printer, Wallet, Users, LogOut, Save, Plus, FileText, Shield } from 'lucide-react'
+
+const monthNow = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit' }).format(new Date())
+const money = (v: number) => Number(v || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const nfmt = (v: number) => Number(v || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 })
+const round2 = (v: number) => Math.floor((Math.max(0, Number(v) || 0) + 1e-8) * 100) / 100
+const insurancePay: Record<number, number> = { 1: 2228, 2: 1782, 3: 891, 4: 446, 5: 446 }
+const months = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม']
+const monthThai = (m: string) => { const [y, mo] = m.split('-').map(Number); return months[mo - 1] + ' พ.ศ. ' + (y + 543) }
+
+export default function DisbursementApp({ sb }: any) {
+  const [units, setUnits] = useState<any[]>([])
+  const [unitId, setUnitId] = useState('')
+  const [pin, setPin] = useState('')
+  const [unit, setUnit] = useState<any>(null)
+  const [month, setMonth] = useState(monthNow())
+  const [rows, setRows] = useState<any[]>([])
+  const [positions, setPositions] = useState<any[]>([])
+  const [payGroups, setPayGroups] = useState<any[]>([])
+  const [rate, setRate] = useState(0)
+  const [requests, setRequests] = useState<any[]>([])
+  const [tab, setTab] = useState('scores')
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [addOpen, setAddOpen] = useState(false)
+  const [adminOpen, setAdminOpen] = useState(false)
+  const [adminUser, setAdminUser] = useState('')
+  const [adminPassword, setAdminPassword] = useState('')
+  const [admin, setAdmin] = useState<any>(null)
+  const [newStaff, setNewStaff] = useState<any>({ prefix: 'นางสาว', first_name: '', last_name: '', position: '', staff_type: 'ข้าราชการ' })
+  const [request, setRequest] = useState<any>({ staff_directory_id: '', amount: '', reason: '' })
+  const [memo, setMemo] = useState<any>({ doc_no: '', memo_date: new Date().toISOString().slice(0,10), body: '' })
+
+  useEffect(() => { sb.from('units').select('id,name,parent_group').order('name').then(({data}: any) => setUnits(data || [])) }, [sb])
+  const invoke = async (action: string, payload: any = {}) => {
+    const { data, error: e } = await sb.functions.invoke('p4p-disbursement', { body: { action, unit_id: Number(unitId || unit?.id), pin, ...payload } })
+    if (e) throw new Error(e.message || 'เชื่อมต่อระบบไม่สำเร็จ')
+    if (data?.error) throw new Error(data.error)
+    return data
+  }
+  const enter = async () => {
+    if (!unitId || pin !== '1234') { setError('กรุณาเลือกหน่วยงานและใส่รหัสผ่าน 1234'); return }
+    setBusy(true); setError('')
+    try {
+      const data = await invoke('roster', { month })
+      setUnit(units.find((x: any) => Number(x.id) === Number(unitId)))
+      setRows((data.staff || []).map((x: any) => ({ ...x, work_days: String(x.work_days ?? ''), points: String(x.points ?? '') })))
+      setPositions(data.positions || []); setPayGroups(data.pay_groups || [])
+      setRate(Number(data.baht_per_point || 0)); setRequests(data.requests || [])
+      setTab('scores')
+    } catch (e: any) { setError(e.message || 'เข้าสู่หน่วยงานไม่สำเร็จ') }
+    finally { setBusy(false) }
+  }
+  const refresh = async (nextMonth = month) => {
+    if (!unit) return
+    setBusy(true); setError('')
+    try {
+      const data = await invoke('roster', { month: nextMonth })
+      setRows((data.staff || []).map((x: any) => ({ ...x, work_days: String(x.work_days ?? ''), points: String(x.points ?? '') })))
+      setPositions(data.positions || []); setPayGroups(data.pay_groups || [])
+      setRate(Number(data.baht_per_point || 0)); setRequests(data.requests || [])
+    } catch (e: any) { setError(e.message || 'โหลดข้อมูลไม่สำเร็จ') }
+    finally { setBusy(false) }
+  }
+  useEffect(() => { if (unit) void refresh(month) }, [month])
+
+  const position = (name: string) => positions.find((x: any) => String(x.name).trim() === String(name || '').trim()) || {}
+  const score = (p: any, activityPoints: number) => {
+    const pos = position(p.position)
+    const role = String(p.org_role || '').replace(/\s+/g, '')
+    const title = String(p.position || '').replace(/\s+/g, '')
+    const insurance = Number(pos.guarantee || 0)
+    const roleGuarantee = Number(pos.pay_group) === 1 || title.includes('พยาบาลวิชาชีพ')
+      ? role.includes('หัวหน้ากลุ่มงาน') || title.includes('หัวหน้ากลุ่มงาน') ? 240
+      : role.includes('หัวหน้างาน') || title.includes('หัวหน้าหอผู้ป่วย') || title.includes('หัวหน้างาน') ? 120 : 0
+      : 0
+    const october = month === '2026-10'
+    const cap = october ? (unit?.name === 'งานการพยาบาลไตเทียม' && title.includes('พยาบาล') ? 1600 : insurance + 10) : insurance * 1.5
+    const total = Math.min(Math.max(0, Number(activityPoints || 0)) + roleGuarantee, cap)
+    return { insurance, roleGuarantee, total, excess: Math.max(0, total - insurance) }
+  }
+  const calculated = useMemo(() => rows.map((r: any) => {
+    const s = score(r, Number(r.points || 0))
+    const pg = payGroups.find((x: any) => Number(x.id) === Number(position(r.position).pay_group)) || {}
+    const workDays = Number(r.work_days || 0)
+    const base = workDays > 0 ? round2(Number(pg.full_amount || 0) * (s.total >= s.insurance ? 0.97 : 0.97 * 0.77)) : 0
+    const extra = round2(s.excess * rate)
+    return { ...r, ...s, base, extra, payout: workDays > 0 ? base + extra : 0, pay_group: Number(pg.id || 0) }
+  }), [rows, positions, payGroups, month, unit, rate])
+
+  const updateRow = (id: number, key: string, value: string) => setRows(old => old.map(r => Number(r.source_row) === Number(id) ? { ...r, [key]: value } : r))
+  const save = async () => {
+    setBusy(true); setError(''); setMessage('')
+    try {
+      await invoke('save_inputs', { month: month + '-01', entries: rows.map((r: any) => ({ staff_directory_id: r.source_row, work_days: Number(r.work_days || 0), points: Number(r.points || 0) })) })
+      setMessage('บันทึกคะแนนและวันทำการของเดือนนี้แล้ว')
+    } catch (e: any) { setError(e.message || 'บันทึกไม่สำเร็จ') }
+    finally { setBusy(false) }
+  }
+  const addPerson = async () => {
+    setBusy(true); setError('')
+    try {
+      await invoke('add_person', { person: newStaff })
+      setAddOpen(false); setNewStaff({ prefix: 'นางสาว', first_name: '', last_name: '', position: '', staff_type: 'ข้าราชการ' })
+      await refresh(); setMessage('เพิ่มรายชื่อบุคลากรลงทะเบียนกลางแล้ว')
+    } catch (e: any) { setError(e.message || 'เพิ่มรายชื่อไม่สำเร็จ') }
+    finally { setBusy(false) }
+  }
+  const submitRequest = async () => {
+    setBusy(true); setError('')
+    try {
+      await invoke('fund_request', { month: month + '-01', ...request })
+      setRequest({ staff_directory_id: '', amount: '', reason: '' })
+      await refresh(); setMessage('ส่งคำขอใช้เงินผู้ไม่มีสิทธิ์แล้ว')
+    } catch (e: any) { setError(e.message || 'ส่งคำขอไม่สำเร็จ') }
+    finally { setBusy(false) }
+  }
+  const total = calculated.reduce((n: number, r: any) => n + Number(r.payout || 0), 0)
+  const print = () => window.print()
+  const logout = () => { setUnit(null); setUnitId(''); setPin(''); setRows([]); setRequests([]) }
+  const adminLogin = async () => {
+    const username = adminUser.trim().toLowerCase()
+    const { error: signError } = await sb.auth.signInWithPassword({ email: username + '@p4p.invalid', password: adminPassword })
+    if (signError) { setError('เข้าสู่ระบบผู้ดูแลไม่สำเร็จ'); return }
+    const { data: auth } = await sb.auth.getUser()
+    const { data: profile } = await sb.from('profiles').select('role,username,full_name').eq('user_id', auth?.user?.id).maybeSingle()
+    if (profile?.role !== 'admin') { await sb.auth.signOut(); setError('บัญชีนี้ไม่มีสิทธิ์ผู้ดูแลระบบ'); return }
+    setAdmin(profile); setAdminOpen(false); setError('')
+  }
+  const adminUnits = async (action: string, name = '') => {
+    try {
+      const { data, error: e } = await sb.functions.invoke('p4p-disbursement', { body: { action, name } })
+      if (e || data?.error) throw new Error(data?.error || e?.message || 'จัดการหน่วยงานไม่สำเร็จ')
+      const { data: all } = await sb.from('units').select('id,name,parent_group').order('name')
+      setUnits(all || []); setMessage('บันทึกข้อมูลหน่วยงานแล้ว')
+    } catch (e: any) { setError(e.message) }
+  }
+
+  if (!unit) return <main className="auth-page"><span className="auth-orb auth-orb-one"/><span className="auth-orb auth-orb-two"/><section className="auth-card">
+    <div className="brand-mark"><img className="brand-mark-icon" src="https://raw.githubusercontent.com/itnurse-swdcph/p4pcal/main/icon.png" alt="P4P"/><div className="brand-caption">NURSING DEPARTMENT</div></div>
+    <div className="auth-heading"><p className="hospital-name">กลุ่มการพยาบาล · โรงพยาบาลสมเด็จพระยุพราชสว่างแดนดิน</p><p className="eyebrow">P4P · ระบบเบิกจ่าย</p><h1>เข้าสู่ระบบหน่วยงาน</h1><p>เลือกหน่วยงานเพื่อกรอกคะแนนและคำนวณค่าตอบแทน</p></div>
+    <div className="auth-form"><label className="field-label">หน่วยงาน</label><select className="inp" value={unitId} onChange={e => setUnitId(e.target.value)}><option value="">เลือกหน่วยงาน</option>{units.map((u: any) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+      <label className="field-label">รหัสผ่านหน่วยงาน</label><input className="inp" type="password" inputMode="numeric" value={pin} onChange={e => setPin(e.target.value)} onKeyDown={e => e.key === 'Enter' && void enter()} placeholder="รหัสผ่าน 4 หลัก"/>
+      {error && <p role="alert" className="form-message">{error}</p>}<button className="btn auth-submit" disabled={busy || !unitId || pin.length !== 4} onClick={() => void enter()}>{busy ? 'กำลังเข้าสู่ระบบ…' : 'เข้าสู่ระบบ'}</button>
+      <button className="auth-switch" onClick={() => { setAdminOpen(v => !v); setError('') }}><Shield size={15}/> เข้าสู่ระบบผู้ดูแล</button>
+      {adminOpen && <div className="space-y-2"><input className="inp" placeholder="ชื่อผู้ใช้ผู้ดูแล" value={adminUser} onChange={e => setAdminUser(e.target.value)}/><input className="inp" type="password" placeholder="รหัสผ่านผู้ดูแล" value={adminPassword} onChange={e => setAdminPassword(e.target.value)}/><button className="btn sec w-full" onClick={() => void adminLogin()}>เข้าสู่ระบบผู้ดูแล</button></div>}
+    </div></section><p className="auth-footnote">P4P Nursing · ระบบบันทึกคะแนนและเบิกจ่าย</p></main>
+
+  return <div className="min-h-screen">
+    <aside className="app-sidebar print:hidden"><div className="sidebar-brand"><img src="https://raw.githubusercontent.com/itnurse-swdcph/p4pcal/main/icon.png" alt="P4P"/><div className="sidebar-brand-copy"><strong>P4P Disbursement</strong><span>{unit.name}</span></div></div>
+      <nav className="sidebar-navigation">
+        {[['scores','คะแนนและเงิน',ClipboardList],['funds','ขอใช้เงินผู้ไม่มีสิทธิ์',Wallet],['documents','พิมพ์เอกสาร',Printer]].map(([key,label,Icon]: any) => <button key={key} className={'sidebar-link ' + (tab===key?'active':'')} onClick={() => setTab(key)}><Icon size={18}/><span>{label}</span></button>)}
+      </nav><div className="sidebar-bottom"><button className="sidebar-link" onClick={logout}><LogOut size={18}/><span>ออกจากหน่วยงาน</span></button></div></aside>
+    <div className="p4p-main"><header className="app-topbar print:hidden"><div><span className="topbar-eyebrow">P4P DISBURSEMENT</span><h1>{unit.name}</h1></div><div className="topbar-actions"><label className="flex items-center gap-2">เดือน <input className="inp" type="month" value={month} onChange={e => setMonth(e.target.value)}/></label><button className="btn sec" onClick={() => void refresh()} disabled={busy}>รีเฟรช</button></div></header>
+      <main className="app-content space-y-4">
+        {error && <p role="alert" className="form-message">{error}</p>}{message && <p role="status" className="form-message success">{message}</p>}
+        {tab==='scores' && <><section className="grid gap-3 sm:grid-cols-3"><div className="card"><div className="text-sm text-stone-600">บุคลากรในหน่วยงาน</div><strong className="text-2xl">{rows.length}</strong></div><div className="card"><div className="text-sm text-stone-600">จำนวนเงินรวม</div><strong className="text-2xl text-teal-800">{money(total)} บาท</strong></div><div className="card"><div className="text-sm text-stone-600">อัตราเงินต่อแต้ม</div><strong className="text-2xl">{money(rate)} บาท</strong></div></section>
+          <section className="card space-y-3"><div className="flex flex-wrap justify-between gap-2"><div><h2 className="text-lg font-bold flex gap-2 items-center"><Users size={20}/>บันทึกคะแนนรายบุคคล</h2><p className="text-sm text-stone-600">{monthThai(month)} · กรอกวันทำการและคะแนนปฏิบัติงาน แล้วกดบันทึกเมื่อพร้อม</p></div><div className="flex gap-2"><button className="btn sec" onClick={() => setAddOpen(true)}><Plus size={16} className="inline"/> เพิ่มรายชื่อ</button><button className="btn" onClick={() => void save()} disabled={busy}><Save size={16} className="inline"/> บันทึกข้อมูล</button></div></div>
+          <div className="overflow-x-auto border rounded-xl"><table className="w-full text-sm"><thead><tr><th>ชื่อ-สกุล</th><th>ตำแหน่ง</th><th>วันทำการ</th><th>แต้มการันตี</th><th>แต้มปฏิบัติงาน</th><th>รวมผลคะแนน</th><th>แต้มส่วนต่าง</th><th>บาท/แต้ม</th><th>เงินส่วนต่าง</th><th>เงินปฏิบัติงาน</th><th>จำนวนเงินที่ได้รับ</th></tr></thead><tbody>{calculated.map((r: any) => <tr key={r.source_row}><td className="whitespace-nowrap font-semibold">{r.prefix}{r.first_name} {r.last_name}</td><td>{r.position}</td><td><input className="inp w-24" type="number" min="0" value={r.work_days} onChange={e => updateRow(r.source_row,'work_days',e.target.value)}/></td><td className="text-right">{nfmt(r.roleGuarantee)}</td><td><input className="inp w-28" type="number" min="0" value={r.points} onChange={e => updateRow(r.source_row,'points',e.target.value)}/></td><td className="text-right">{nfmt(r.total)}</td><td className="text-right">{nfmt(r.excess)}</td><td className="text-right">{money(rate)}</td><td className="text-right">{money(r.extra)}</td><td className="text-right">{money(r.base)}</td><td className="text-right font-bold">{money(r.payout)}</td></tr>)}</tbody><tfoot><tr><th colSpan={8}>รวม</th><th>{money(calculated.reduce((n:number,x:any)=>n+x.extra,0))}</th><th>{money(calculated.reduce((n:number,x:any)=>n+x.base,0))}</th><th>{money(total)}</th></tr></tfoot></table></div></section>
+          {addOpen && <section className="card space-y-3"><h3 className="font-bold">เพิ่มรายชื่อบุคลากรในหน่วยงาน</h3><div className="grid gap-2 sm:grid-cols-2"><select className="inp" value={newStaff.prefix} onChange={e=>setNewStaff({...newStaff,prefix:e.target.value})}><option>นางสาว</option><option>นาง</option><option>นาย</option></select><input className="inp" placeholder="ชื่อ" value={newStaff.first_name} onChange={e=>setNewStaff({...newStaff,first_name:e.target.value})}/><input className="inp" placeholder="นามสกุล" value={newStaff.last_name} onChange={e=>setNewStaff({...newStaff,last_name:e.target.value})}/><select className="inp" value={newStaff.position} onChange={e=>setNewStaff({...newStaff,position:e.target.value})}><option value="">เลือกตำแหน่ง</option>{positions.map((p:any)=><option key={p.name}>{p.name}</option>)}</select><select className="inp" value={newStaff.staff_type} onChange={e=>setNewStaff({...newStaff,staff_type:e.target.value})}><option>ข้าราชการ</option><option>พนักงานราชการ</option><option>พนักงานกระทรวงสาธารณสุข</option><option>ลูกจ้างประจำ</option><option>ลูกจ้างชั่วคราว</option></select></div><button className="btn" disabled={busy||!newStaff.first_name||!newStaff.last_name||!newStaff.position} onClick={()=>void addPerson()}>เพิ่มรายชื่อ</button></section>}
+        </>}
+        {tab==='funds' && <section className="card space-y-3"><h2 className="text-lg font-bold">คำขอใช้เงินผู้ไม่มีสิทธิ์</h2><div className="grid gap-2 sm:grid-cols-3"><select className="inp" value={request.staff_directory_id} onChange={e=>setRequest({...request,staff_directory_id:e.target.value})}><option value="">เลือกบุคลากร</option>{calculated.filter((x:any)=>Number(x.work_days)<=0).map((x:any)=><option key={x.source_row} value={x.source_row}>{x.prefix}{x.first_name} {x.last_name}</option>)}</select><input className="inp" type="number" min="0.01" placeholder="จำนวนเงิน" value={request.amount} onChange={e=>setRequest({...request,amount:e.target.value})}/><input className="inp" placeholder="เหตุผลประกอบคำขอ" value={request.reason} onChange={e=>setRequest({...request,reason:e.target.value})}/></div><button className="btn" disabled={busy||!request.staff_directory_id||!request.amount||!request.reason} onClick={()=>void submitRequest()}>ส่งคำขอใช้เงิน</button><div className="overflow-x-auto border rounded-xl"><table className="w-full text-sm"><thead><tr><th>บุคลากร</th><th>ยอดที่ขอ</th><th>สถานะ</th><th>เหตุผล</th></tr></thead><tbody>{requests.map((q:any)=><tr key={q.id}><td>{q.staff_name}</td><td>{money(q.requested_amount)} บาท</td><td>{q.status}</td><td>{q.reason}</td></tr>)}</tbody></table></div></section>}
+        {tab==='documents' && <section className="card space-y-3"><div className="flex justify-between"><h2 className="text-lg font-bold flex gap-2"><FileText/> เอกสารของหน่วยงาน</h2><button className="btn" onClick={print}><Printer size={16} className="inline"/> พิมพ์หลักฐานการจ่ายเงิน</button></div><div className="grid gap-2 sm:grid-cols-2"><input className="inp" placeholder="เลขที่บันทึกข้อความ" value={memo.doc_no} onChange={e=>setMemo({...memo,doc_no:e.target.value})}/><input className="inp" type="date" value={memo.memo_date} onChange={e=>setMemo({...memo,memo_date:e.target.value})}/></div><textarea className="inp" rows={5} value={memo.body} onChange={e=>setMemo({...memo,body:e.target.value})} placeholder="เนื้อความบันทึกข้อความ"/><button className="btn sec" onClick={async()=>{try{await invoke('save_memo',{month:month+'-01',memo:{...memo,amount:total,unit_name:unit.name,group_name:unit.parent_group}});setMessage('บันทึกข้อความแล้ว')}catch(e:any){setError(e.message)}}}>บันทึกบันทึกข้อความ</button><button className="btn sec" onClick={print}>พิมพ์บันทึกข้อความ</button>
+          <div className="hidden print:block"><h2>บันทึกข้อความ</h2><p>ส่วนราชการ กลุ่มงานการพยาบาล {unit.name} โทร. …………</p><p>ที่ {memo.doc_no} วันที่ {memo.memo_date}</p><p>เรื่อง ขออนุมัติเบิกจ่ายเงินค่าตอบแทนตามผลการปฏิบัติงาน</p><p>เรียน ผู้อำนวยการโรงพยาบาลสมเด็จพระยุพราชสว่างแดนดิน</p><p>{memo.body || 'ด้วยหน่วยงานมีความประสงค์ขออนุมัติเบิกจ่ายค่าตอบแทนตามผลการปฏิบัติงาน'}</p><p>จำนวนเงิน {money(total)} บาท ({monthThai(month)})</p></div>
+          <div className="hidden print:block"><h2>หลักฐานการจ่ายค่าตอบแทนตามผลการปฏิบัติงาน</h2><p>{unit.name} ประจำเดือน {monthThai(month)}</p><table className="w-full text-xs"><thead><tr><th>ลำดับ</th><th>ชื่อ-สกุล</th><th>ตำแหน่ง</th><th>แต้มประกัน</th><th>แต้มการันตี</th><th>แต้มปฏิบัติงาน</th><th>รวม</th><th>ส่วนต่าง</th><th>บาท/แต้ม</th><th>เงินส่วนต่าง</th><th>เงินปฏิบัติงาน</th><th>รับสุทธิ</th><th>ลายมือชื่อ</th></tr></thead><tbody>{calculated.map((r:any,i:number)=><tr key={r.source_row}><td>{i+1}</td><td>{r.prefix}{r.first_name} {r.last_name}</td><td>{r.position}</td><td>{nfmt(r.insurance)}</td><td>{nfmt(r.roleGuarantee)}</td><td>{nfmt(r.points)}</td><td>{nfmt(r.total)}</td><td>{nfmt(r.excess)}</td><td>{money(rate)}</td><td>{money(r.extra)}</td><td>{money(r.base)}</td><td>{money(r.payout)}</td><td/></tr>)}</tbody></table><p>รวมเงินทั้งสิ้น {money(total)} บาท</p></div>
+        </section>}
+        {admin && <section className="card mt-4 space-y-2"><h3>ผู้ดูแลระบบ · จัดการหน่วยงาน</h3><div className="flex gap-2"><input id="new-unit-name" className="inp" placeholder="ชื่อหน่วยงาน"/><input id="new-unit-group" className="inp" placeholder="กลุ่มงาน"/><button className="btn" onClick={()=>{const name=(document.getElementById('new-unit-name') as HTMLInputElement)?.value||'';const group=(document.getElementById('new-unit-group') as HTMLInputElement)?.value||'';void adminUnits('admin_add_unit', name+'|'+group)}}>เพิ่มหน่วยงาน</button></div>{units.map((u:any)=><div key={u.id}>{u.name} · {u.parent_group}</div>)}<button className="btn sec" onClick={async()=>{await sb.auth.signOut();setAdmin(null)}}>ออกจากระบบผู้ดูแล</button></section>}
+      </main></div>
+  </div>
+}
