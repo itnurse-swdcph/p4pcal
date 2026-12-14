@@ -196,13 +196,15 @@ Deno.serve(async (req) => {
 
     if (action === 'admin_roster') {
       await requireAdmin()
-      const [staff, unitRows] = await Promise.all([
+      const [staff, unitRows, positions] = await Promise.all([
         admin.from('staff_directory').select('source_row,prefix,first_name,last_name,position,unit_name,active').order('first_name').order('last_name'),
         admin.from('units').select('id,name,parent_group').order('name'),
+        admin.from('positions').select('name,pay_group,guarantee,rate').order('name'),
       ])
       if (staff.error) throw staff.error
       if (unitRows.error) throw unitRows.error
-      return json({ staff: staff.data || [], units: unitRows.data || [] })
+      if (positions.error) throw positions.error
+      return json({ staff: staff.data || [], units: unitRows.data || [], positions: positions.data || [] })
     }
 
     if (action === 'admin_update_staff') {
