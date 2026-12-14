@@ -12,7 +12,7 @@ import NotificationBell from './NotificationBell'
 import AppDialogHost, { appAlert, appConfirm } from './AppDialog'
 import { createPortal } from 'react-dom'
 import { DateCell, ShiftBadge, SubActivityEvidence } from './ActivityRows'
-import { Eye, EyeOff, Printer, ShieldCheck, Menu, X, LayoutDashboard, ClipboardList, LibraryBig, ClipboardCheck, Users, Settings, LogOut, ChevronLeft, CalendarDays, Building2, Shield, ChevronDown, Paperclip, Coins } from 'lucide-react'
+import { Eye, EyeOff, Printer, ShieldCheck, Menu, X, LayoutDashboard, ClipboardList, LibraryBig, ClipboardCheck, Users, Settings, LogOut, ChevronLeft, CalendarDays, Building2, Shield, ChevronDown, Paperclip, Coins, Calculator } from 'lucide-react'
 
 declare const __P4P_BUILD_ID__: string
 const CURRENT_BUILD_ID = typeof __P4P_BUILD_ID__ !== 'undefined' ? __P4P_BUILD_ID__ : 'unknown-build'
