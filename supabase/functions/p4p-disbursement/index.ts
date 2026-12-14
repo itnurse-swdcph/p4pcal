@@ -36,7 +36,7 @@ Deno.serve(async (req) => {
       const month = String(body.month || '')
       if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('รูปแบบเดือนไม่ถูกต้อง')
       const monthDate = month + '-01'
-      const [staff, positions, payGroups, setting, inputs, requests, closed] = await Promise.all([
+      const [staff, positions, payGroups, setting, inputs, requests, closed, calc] = await Promise.all([
         admin.from('staff_directory').select('source_row,prefix,first_name,last_name,position,org_role,staff_group,staff_type,unit_name,nursing_group,active')
           .eq('active', true).eq('unit_name', unit.name).order('first_name').order('last_name'),
         admin.from('positions').select('name,grp,rate,guarantee,pay_group,selectable').order('name'),
@@ -46,9 +46,11 @@ Deno.serve(async (req) => {
         admin.from('p4p_ineligible_fund_requests').select('id,staff_directory_id,requested_amount,approved_amount,reason,status,request_at')
           .eq('unit_id', unitId).eq('month', monthDate).order('request_at', { ascending: false }),
         admin.from('p4p_closed_months').select('month').eq('month', monthDate).maybeSingle(),
+        admin.rpc('p4p_calc', { p_month: monthDate }),
       ])
-      for (const result of [staff, positions, payGroups, setting, inputs, requests, closed]) if (result.error) throw result.error
+      for (const result of [staff, positions, payGroups, setting, inputs, requests, closed, calc]) if (result.error) throw result.error
       const values = new Map((inputs.data || []).map((x: any) => [Number(x.staff_directory_id), x]))
+      const payGroupIds = new Set((positions.data || []).filter((p: any) => (staff.data || []).some((x: any) => x.position === p.name)).map((p: any) => Number(p.pay_group)))
       return json({
         unit,
         staff: (staff.data || []).map((x: any) => ({ ...x, ...(values.get(Number(x.source_row)) || {}) })),
@@ -57,6 +59,8 @@ Deno.serve(async (req) => {
         baht_per_point: setting.data?.baht_per_point || 0,
         requests: requests.data || [],
         closed: Boolean(closed.data),
+        calc_lines: (calc.data?.lines || []).filter((x: any) => Number(x.unit_id) === unitId),
+        calc_groups: (calc.data?.groups || []).filter((x: any) => payGroupIds.has(Number(x.pay_group))),
       })
     }
 
