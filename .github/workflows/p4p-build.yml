@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - 'app/**'
+  pull_request:
+    paths:
+      - 'app/**'
   workflow_dispatch:
 
 permissions:
@@ -23,9 +26,11 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
       - name: Publish built files to GitHub Pages source
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: |
           cp -R app/dist/. docs/
       - name: Commit built site
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: |
           if git diff --quiet -- docs; then
             echo "No built site changes"
