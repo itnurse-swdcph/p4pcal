@@ -36,7 +36,7 @@ Deno.serve(async (req) => {
       const month = String(body.month || '')
       if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('รูปแบบเดือนไม่ถูกต้อง')
       const monthDate = month + '-01'
-      const [staff, positions, payGroups, setting, inputs, requests] = await Promise.all([
+      const [staff, positions, payGroups, setting, inputs, requests, closed] = await Promise.all([
         admin.from('staff_directory').select('source_row,prefix,first_name,last_name,position,org_role,staff_group,staff_type,unit_name,nursing_group,active')
           .eq('active', true).eq('unit_name', unit.name).order('first_name').order('last_name'),
         admin.from('positions').select('name,grp,rate,guarantee,pay_group,selectable').order('name'),
@@ -45,8 +45,9 @@ Deno.serve(async (req) => {
         admin.from('p4p_manual_monthly_inputs').select('staff_directory_id,work_days,points').eq('unit_id', unitId).eq('month', monthDate),
         admin.from('p4p_ineligible_fund_requests').select('id,staff_directory_id,requested_amount,approved_amount,reason,status,request_at')
           .eq('unit_id', unitId).eq('month', monthDate).order('request_at', { ascending: false }),
+        admin.from('p4p_closed_months').select('month').eq('month', monthDate).maybeSingle(),
       ])
-      for (const result of [staff, positions, payGroups, setting, inputs, requests]) if (result.error) throw result.error
+      for (const result of [staff, positions, payGroups, setting, inputs, requests, closed]) if (result.error) throw result.error
       const values = new Map((inputs.data || []).map((x: any) => [Number(x.staff_directory_id), x]))
       return json({
         unit,
@@ -55,6 +56,7 @@ Deno.serve(async (req) => {
         pay_groups: payGroups.data || [],
         baht_per_point: setting.data?.baht_per_point || 0,
         requests: requests.data || [],
+        closed: Boolean(closed.data),
       })
     }
 
@@ -121,6 +123,19 @@ Deno.serve(async (req) => {
       const { data: staff, error: staffError } = await admin.from('staff_directory').select('source_row')
         .eq('source_row', staffId).eq('unit_name', unit.name).eq('active', true).maybeSingle()
       if (staffError || !staff) throw new Error('บุคลากรไม่ได้อยู่ในหน่วยงานนี้')
+      const { data: closedMonth, error: closedError } = await admin.from('p4p_closed_months').select('month').eq('month', month).maybeSingle()
+      if (closedError) throw closedError
+      if (closedMonth) throw new Error('งวดนี้ปิดแล้ว ไม่สามารถส่งคำขอได้')
+      const { data: calculation, error: calcError } = await admin.rpc('p4p_calc', { p_month: month })
+      if (calcError) throw calcError
+      const line = (calculation?.lines || []).find((x: any) => Number(x.staff_directory_id) === staffId && Number(x.unit_id) === unitId && !x.eligible)
+      const available = Number(line?.ineligible_amount || 0)
+      if (!line || available <= 0) throw new Error('ไม่พบยอดเงินของผู้ไม่มีสิทธิ์ในเดือนนี้')
+      const { data: reservedRows, error: reservedError } = await admin.from('p4p_ineligible_fund_requests')
+        .select('requested_amount,approved_amount,status').eq('month', month).eq('staff_directory_id', staffId)
+      if (reservedError) throw reservedError
+      const reserved = (reservedRows || []).reduce((sum: number, r: any) => sum + (r.status === 'approved' ? Number(r.approved_amount || 0) : r.status === 'pending' ? Number(r.requested_amount || 0) : 0), 0)
+      if (Math.round(amount * 100) > Math.round(Math.max(0, available - reserved) * 100)) throw new Error('จำนวนเงินที่ขอเกินยอดคงเหลือ ' + available.toLocaleString('th-TH', { minimumFractionDigits: 2 }) + ' บาท')
       const { data, error } = await admin.from('p4p_ineligible_fund_requests').insert({
         month, unit_id: unitId, staff_directory_id: staffId, requested_amount: amount,
         reason, status: 'pending', request_by: null,
