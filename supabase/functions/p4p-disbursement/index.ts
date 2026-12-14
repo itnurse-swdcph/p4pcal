@@ -1,0 +1,173 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+}
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
+  try {
+    const url = Deno.env.get('SUPABASE_URL')!
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+    const anonKey = Deno.env.get('SUPABASE_ANON_KEY')!
+    const admin = createClient(url, serviceKey, { auth: { persistSession: false } })
+    const body = await req.json()
+    const action = String(body.action || '')
+    const unitId = Number(body.unit_id || 0)
+    const unitPin = Deno.env.get('P4P_UNIT_PIN') || '1234'
+    const requirePin = () => {
+      if (String(body.pin || '') !== unitPin) throw new Error('รหัสผ่านหน่วยงานไม่ถูกต้อง')
+      if (!Number.isInteger(unitId) || unitId <= 0) throw new Error('กรุณาเลือกหน่วยงาน')
+    }
+    const getUnit = async () => {
+      const { data, error } = await admin.from('units').select('id,name,parent_group').eq('id', unitId).maybeSingle()
+      if (error || !data) throw new Error('ไม่พบหน่วยงานที่เลือก')
+      return data
+    }
+
+    if (action === 'roster') {
+      requirePin()
+      const unit = await getUnit()
+      const month = String(body.month || '')
+      if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('รูปแบบเดือนไม่ถูกต้อง')
+      const monthDate = month + '-01'
+      const [staff, positions, payGroups, setting, inputs, requests] = await Promise.all([
+        admin.from('staff_directory').select('source_row,prefix,first_name,last_name,position,org_role,staff_group,staff_type,unit_name,nursing_group,active')
+          .eq('active', true).eq('unit_name', unit.name).order('first_name').order('last_name'),
+        admin.from('positions').select('name,grp,rate,guarantee,pay_group,selectable').order('name'),
+        admin.from('pay_groups').select('id,name,full_amount,fixed_pay,guarantee,cap_mult').order('id'),
+        admin.from('unit_settings').select('baht_per_point').eq('unit_id', unitId).eq('month', monthDate).maybeSingle(),
+        admin.from('p4p_manual_monthly_inputs').select('staff_directory_id,work_days,points').eq('unit_id', unitId).eq('month', monthDate),
+        admin.from('p4p_ineligible_fund_requests').select('id,staff_directory_id,requested_amount,approved_amount,reason,status,request_at')
+          .eq('unit_id', unitId).eq('month', monthDate).order('request_at', { ascending: false }),
+      ])
+      for (const result of [staff, positions, payGroups, setting, inputs, requests]) if (result.error) throw result.error
+      const values = new Map((inputs.data || []).map((x: any) => [Number(x.staff_directory_id), x]))
+      return json({
+        unit,
+        staff: (staff.data || []).map((x: any) => ({ ...x, ...(values.get(Number(x.source_row)) || {}) })),
+        positions: positions.data || [],
+        pay_groups: payGroups.data || [],
+        baht_per_point: setting.data?.baht_per_point || 0,
+        requests: requests.data || [],
+      })
+    }
+
+    if (action === 'save_inputs') {
+      requirePin()
+      const unit = await getUnit()
+      const month = String(body.month || '')
+      const entries = Array.isArray(body.entries) ? body.entries : []
+      if (!/^\d{4}-\d{2}-01$/.test(month) || entries.length > 1000) throw new Error('ข้อมูลเดือนหรือจำนวนรายชื่อไม่ถูกต้อง')
+      const ids = [...new Set(entries.map((x: any) => Number(x.staff_directory_id)))]
+      const { data: allowed, error: allowError } = await admin.from('staff_directory').select('source_row')
+        .eq('active', true).eq('unit_name', unit.name).in('source_row', ids)
+      if (allowError) throw allowError
+      const allowIds = new Set((allowed || []).map((x: any) => Number(x.source_row)))
+      if (ids.some((id: number) => !allowIds.has(id))) throw new Error('มีรายชื่อที่อยู่นอกหน่วยงานนี้')
+      const payload = entries.map((x: any) => {
+        const workDays = Number(x.work_days)
+        const points = Number(x.points)
+        if (!Number.isFinite(workDays) || workDays < 0 || workDays > 31 || !Number.isFinite(points) || points < 0 || points > 1000000)
+          throw new Error('วันทำการหรือแต้มต้องเป็นตัวเลขตั้งแต่ศูนย์ขึ้นไป')
+        return { month, unit_id: unitId, staff_directory_id: Number(x.staff_directory_id), work_days: workDays, points }
+      })
+      if (payload.length) {
+        const { error } = await admin.from('p4p_manual_monthly_inputs').upsert(payload, { onConflict: 'month,unit_id,staff_directory_id' })
+        if (error) throw error
+      }
+      return json({ success: true, saved: payload.length })
+    }
+
+    if (action === 'add_person') {
+      requirePin()
+      const unit = await getUnit()
+      const p = body.person || {}
+      const prefix = String(p.prefix || '').trim()
+      const firstName = String(p.first_name || '').trim()
+      const lastName = String(p.last_name || '').trim()
+      const position = String(p.position || '').trim()
+      const staffType = String(p.staff_type || '').trim()
+      if (!prefix || !firstName || !lastName || !position || !staffType) throw new Error('กรุณากรอกคำนำหน้า ชื่อ นามสกุล ตำแหน่ง และประเภทบุคลากร')
+      const { data: pos, error: positionError } = await admin.from('positions').select('pay_group').eq('name', position).maybeSingle()
+      if (positionError || !pos) throw new Error('ไม่พบตำแหน่งในฐานข้อมูล')
+      const { data: pg, error: groupError } = await admin.from('pay_groups').select('name').eq('id', pos.pay_group).maybeSingle()
+      if (groupError || !pg) throw new Error('ไม่พบกลุ่มค่าตอบแทนของตำแหน่งนี้')
+      const payload = {
+        prefix, first_name: firstName, last_name: lastName, position,
+        org_role: 'เจ้าหน้าที่', staff_group: pg.name, staff_type: staffType,
+        unit_name: unit.name, nursing_group: unit.parent_group || '',
+        extra_unit_names: null, extra_nursing_group_names: null, active: true,
+      }
+      const { data, error } = await admin.from('staff_directory').insert(payload).select('source_row').single()
+      if (error) throw error
+      return json({ success: true, source_row: data.source_row })
+    }
+
+    if (action === 'fund_request') {
+      requirePin()
+      const unit = await getUnit()
+      const staffId = Number(body.staff_directory_id)
+      const amount = Number(body.amount)
+      const reason = String(body.reason || '').trim()
+      const month = String(body.month || '')
+      if (!/^\d{4}-\d{2}-01$/.test(month) || !Number.isInteger(staffId) || amount <= 0 || !Number.isFinite(amount) || !reason)
+        throw new Error('กรุณาระบุเดือน บุคลากร จำนวนเงิน และเหตุผล')
+      const { data: staff, error: staffError } = await admin.from('staff_directory').select('source_row')
+        .eq('source_row', staffId).eq('unit_name', unit.name).eq('active', true).maybeSingle()
+      if (staffError || !staff) throw new Error('บุคลากรไม่ได้อยู่ในหน่วยงานนี้')
+      const { data, error } = await admin.from('p4p_ineligible_fund_requests').insert({
+        month, unit_id: unitId, staff_directory_id: staffId, requested_amount: amount,
+        reason, status: 'pending', request_by: null,
+      }).select('id').single()
+      if (error) throw error
+      return json({ success: true, id: data.id })
+    }
+
+    if (action === 'save_memo') {
+      requirePin()
+      const unit = await getUnit()
+      const m = body.memo || {}
+      const month = String(body.month || '')
+      if (!/^\d{4}-\d{2}-01$/.test(month)) throw new Error('รูปแบบเดือนไม่ถูกต้อง')
+      const payload = {
+        created_by: null, updated_by: null, unit_id: unitId, unit_name: unit.name,
+        group_name: unit.parent_group || '', month, doc_no: String(m.doc_no || '') || null,
+        memo_date: String(m.memo_date || '') || null, amount: Number(m.amount || 0),
+        title: 'ขออนุมัติเบิกจ่ายเงินค่าตอบแทนตามผลการปฏิบัติงาน (ฉ.12)',
+        payload: { bodyText: String(m.body || ''), authorName: '', groupHeadName: '', month },
+      }
+      const { data, error } = await admin.from('p4p_payment_memos').insert(payload).select('id').single()
+      if (error) throw error
+      return json({ success: true, id: data.id })
+    }
+
+    if (action === 'admin_add_unit') {
+      const authHeader = req.headers.get('Authorization') || ''
+      const authenticated = createClient(url, anonKey, {
+        global: { headers: { Authorization: authHeader } },
+        auth: { persistSession: false },
+      })
+      const { data: userData, error: userError } = await authenticated.auth.getUser()
+      if (userError || !userData.user) throw new Error('กรุณาเข้าสู่ระบบผู้ดูแล')
+      const { data: profile, error: profileError } = await authenticated.from('profiles')
+        .select('role').eq('user_id', userData.user.id).maybeSingle()
+      if (profileError || profile?.role !== 'admin') throw new Error('บัญชีนี้ไม่มีสิทธิ์ผู้ดูแลระบบ')
+      const parts = String(body.name || '').split('|')
+      const name = String(parts[0] || '').trim()
+      const parent = String(parts[1] || '').trim()
+      if (!name || !parent) throw new Error('กรุณากรอกชื่อหน่วยงานและกลุ่มงาน')
+      const { data, error } = await admin.from('units').insert({ name, parent_group: parent }).select('id').single()
+      if (error) throw error
+      return json({ success: true, id: data.id })
+    }
+    return json({ error: 'ไม่รู้จักคำสั่งที่ร้องขอ' }, 400)
+  } catch (error) {
+    return json({ error: error instanceof Error ? error.message : 'เกิดข้อผิดพลาดในระบบ' }, 400)
+  }
+})
