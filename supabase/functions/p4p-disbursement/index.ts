@@ -78,7 +78,7 @@ Deno.serve(async (req) => {
         return { month, unit_id: unitId, staff_directory_id: Number(x.staff_directory_id), work_days: workDays, points }
       })
       if (payload.length) {
-        const { error } = await admin.from('p4p_manual_monthly_inputs').upsert(payload, { onConflict: 'month,unit_id,staff_directory_id' })
+        const { error } = await admin.from('p4p_manual_monthly_inputs').upsert(payload, { onConflict: 'month,staff_directory_id' })
         if (error) throw error
       }
       return json({ success: true, saved: payload.length })
