@@ -81,7 +81,7 @@ const fixedSigners = {
   adminName: 'นายจักร์พงษ์ ศุภษร', adminPosition: 'นักจัดการงานทั่วไปชำนาญการพิเศษ',
   approverName: 'นายพันธ์นพ ควรดำรงธรรม', approverPosition: 'ผู้อำนวยการโรงพยาบาลสมเด็จพระยุพราชสว่างแดนดิน',
 }
-export default function PaymentMemo({ sb, groupName = '', unitName = '', month, amount = 0, profile }: any) {
+export default function PaymentMemo({ sb, groupName = '', unitName = '', month, amount = 0, profile, loadHistoryExternal, loadSignersExternal, saveExternal }: any) {
   const [open, setOpen] = useState(false)
   const [history, setHistory] = useState<any[]>([])
   const [busy, setBusy] = useState(false)
@@ -95,18 +95,21 @@ export default function PaymentMemo({ sb, groupName = '', unitName = '', month, 
   const loadHistory = async () => {
     setHistoryLoading(true)
     try {
-      const { data, error: e } = await sb.from('p4p_payment_memos').select('*').eq('group_name', groupName).eq('month', `${month}-01`).order('updated_at', { ascending: false })
-      if (e) setError(e.message); else setHistory(data || [])
+      if (loadHistoryExternal) setHistory(await loadHistoryExternal() || [])
+      else { const { data, error: e } = await sb.from('p4p_payment_memos').select('*').eq('group_name', groupName).eq('month', `${month}-01`).order('updated_at', { ascending: false }); if (e) setError(e.message); else setHistory(data || []) }
     } finally { setHistoryLoading(false) }
   }
   useEffect(() => { if (open) loadHistory() }, [open, groupName, month])
   const signerName = (d: any) => d?.full_name || `${d?.prefix || ''}${d?.first_name || ''} ${d?.last_name || ''}`.trim()
   const loadSignerDefaults = async () => {
-    const { data, error: loadError } = await sb.from('staff_directory')
+    let data: any[] | null = null
+    if (loadSignersExternal) data = await loadSignersExternal()
+    else { const result = await sb.from('staff_directory')
       .select('prefix,first_name,last_name,position,org_role,unit_name,extra_unit_names,nursing_group,extra_nursing_group_names')
       .eq('active', true)
       .or('org_role.ilike.%หัวหน้างาน%,org_role.ilike.%หัวหน้ากลุ่มงาน%,org_role.ilike.%หัวหน้าพยาบาล%,org_role.ilike.%ภารกิจด้านการพยาบาล%')
-    if (loadError) throw loadError
+      if (result.error) throw result.error
+      data = result.data }
     const people = data || []
     const includesName = (value: any, expected: string) => String(value || '').split(/[,;|]/).some(name => name.trim() === expected)
     const unitHead = unitName
@@ -209,9 +212,11 @@ export default function PaymentMemo({ sb, groupName = '', unitName = '', month, 
     setBusy(true); setError('')
     const payload = Object.fromEntries(Object.entries(form).filter(([key]) => key !== 'id'))
     const data = { group_name: groupName, unit_name: unitName || null, unit_id: profile?.unit_id ?? null, month: `${month}-01`, memo_date: form.date || null, doc_no: form.docNo || null, amount: Number(form.amount || 0), title: 'ขออนุมัติเบิกจ่ายเงินค่าตอบแทนตามผลการปฏิบัติงาน (ฉ.12)', payload }
-    const result = form.id
-      ? await sb.from('p4p_payment_memos').update(data).eq('id', form.id).select('*').single()
-      : await sb.from('p4p_payment_memos').insert(data).select('*').single()
+    const result = saveExternal
+      ? await saveExternal({ ...data, id: form.id || null })
+      : form.id
+        ? await sb.from('p4p_payment_memos').update(data).eq('id', form.id).select('*').single()
+        : await sb.from('p4p_payment_memos').insert(data).select('*').single()
     setBusy(false)
     if (result.error) { setError(result.error.message); return }
     setForm({ ...(result.data.payload || {}), id: result.data.id }); await loadHistory()

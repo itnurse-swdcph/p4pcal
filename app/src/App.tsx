@@ -1,6 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import PersonnelPage from './PersonnelPage'
+import DisbursementApp from './DisbursementApp'
 import PaymentMemo from './PaymentMemo'
 import P4PCommitteePage from './P4PCommitteePage'
 import P4PAppealsPage from './P4PAppealsPage'
@@ -169,9 +170,7 @@ export default function App() {
     })
     return () => { alive = false; data.subscription.unsubscribe() }
   }, [sb])
-  if (session === undefined) return <p className="p-8">กำลังโหลด…</p>
-  if (!session) return <Login sb={sb} reset={() => {}} />
-  return <Main sb={sb} session={session} />
+  return <DisbursementApp sb={sb} />
 }
 
 function Shell({ children }: any) {
