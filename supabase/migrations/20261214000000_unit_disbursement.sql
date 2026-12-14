@@ -155,7 +155,7 @@ begin
       limit 1
     ) p on true
     left join public.person_eligibility e on e.person_id = p.id and e.month = m
-    left join pg_temp.p4p_calc_month_activity ma on ma.staff_directory_id = d.source_row or ma.person_id = p.id
+    left join pg_temp.p4p_calc_month_activity ma on ma.staff_directory_id = d.source_row
     left join lateral (
       select least(
         calendar_work_days,
