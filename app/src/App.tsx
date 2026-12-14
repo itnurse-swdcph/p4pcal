@@ -1,6 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import PersonnelPage from './PersonnelPage'
+import ManualP4PEntry from './ManualP4PEntry'
 import PaymentMemo from './PaymentMemo'
 import P4PCommitteePage from './P4PCommitteePage'
 import P4PAppealsPage from './P4PAppealsPage'
@@ -575,7 +576,7 @@ function Main({ sb, session }: any) {
   if (noProfile) return <div className="p-8 space-y-3"><p>ไม่พบข้อมูลบัญชีของคุณในระบบ (บัญชีอาจถูกลบแล้ว) กรุณาออกจากระบบแล้วลงทะเบียนใหม่</p><button className="btn" onClick={() => sb.auth.signOut({ scope: 'local' })}>ออกจากระบบ</button></div>
   if (!profile) return <p className="p-8">กำลังโหลดโปรไฟล์…</p>
   const role = profile.role; const isRev = role === 'committee' || role === 'admin'; const isHeadRole = role === 'head' || role === 'group_head'
-  const tabs = [...(role !== 'committee' ? [['log', 'บันทึกกิจกรรม']] : []), ...(isHeadRole || role === 'admin' ? [['certify', 'รับรองกิจกรรม']] : []), ...(isRev ? [['audit', 'คกก. P4P ตรวจสอบ']] : []), ...(isHeadRole || role === 'admin' ? [['review', 'สรุปรายงานหน่วยงาน']] : []), ...(role === 'admin' ? [['people', 'บุคลากร']] : []), ['activities', 'คลังกิจกรรม'], ['appeals', 'ประกาศผลและอุทธรณ์'], ...(role === 'admin' ? [['users', 'จัดการผู้ใช้'], ['settings', 'ตั้งค่า']] : []), ...((isHeadRole || role === 'committee' || (role === 'admin' && String(profile?.username || '').trim() === '11450')) ? [['funds', 'เงินกองกลาง/เงินผู้ไม่มีสิทธิ์']] : [])]
+  const tabs = [...(role !== 'committee' ? [['log', 'บันทึกกิจกรรม']] : []), ...(isHeadRole || role === 'admin' ? [['certify', 'รับรองกิจกรรม']] : []), ...(isRev ? [['audit', 'คกก. P4P ตรวจสอบ']] : []), ...(isHeadRole || role === 'admin' ? [['manual', 'บันทึกคะแนนรายเดือน'], ['review', 'สรุปรายงานหน่วยงาน']] : []), ...(role === 'admin' ? [['people', 'บุคลากร']] : []), ['activities', 'คลังกิจกรรม'], ['appeals', 'ประกาศผลและอุทธรณ์'], ...(role === 'admin' ? [['users', 'จัดการผู้ใช้'], ['settings', 'ตั้งค่า']] : []), ...((isHeadRole || role === 'committee' || (role === 'admin' && String(profile?.username || '').trim() === '11450')) ? [['funds', 'เงินกองกลาง/เงินผู้ไม่มีสิทธิ์']] : [])]
   const cur = tab || (role === 'admin' ? 'review' : role === 'committee' ? 'audit' : tabs[0]?.[0])  // แสดงเฉพาะหน่วยงานที่มีอยู่ใน staff_directory ล่าสุด และจับคู่ชื่อแบบตรงตัวกับ units
   // ไม่สร้าง/เปลี่ยน unit_id และไม่แก้หรือรวมข้อมูลในฐานข้อมูล
   // ซ่อนชื่อหน่วยงานเดิมเสมอ แม้โหลด staff_directory ไม่สำเร็จหรือมีข้อมูลเก่าค้างใน units
@@ -590,7 +591,7 @@ function Main({ sb, session }: any) {
   const isCentralAdminAccount = role === 'admin' && String(profile?.username || '').trim() === '11450'
   const isExecutiveNurseLeader = !isCentralAdminAccount && (Number(profile?.staff_directory_id) === 2 || ['หัวหน้าพยาบาล','รักษาการหัวหน้าพยาบาล','หัวหน้าพยาบาล(รักษาการ)'].includes(String(profile?.position || '').normalize('NFC').replace(/[\s　]/g, '')))
   const scope = people.filter(p => (isCentralAdminAccount || Number(p.staff_directory_id ?? p.directory_source_row) !== 2) && (isCentralAdminAccount && cur === 'log' ? true : (role === 'admin' && cur === 'log' ? p.user_id === session.user.id : (isRev || isHeadRole ? (unit != null ? Number(p.unit_id) === Number(unit) : (cur === 'review' && !!reviewGroup && p.unit_id == null && String(p.org_role || '').includes('หัวหน้ากลุ่มงาน'))) : p.user_id === session.user.id))))
-  const navIcons: Record<string, any> = { log: ClipboardList, activities: LibraryBig, certify: ShieldCheck, review: ClipboardCheck, people: Users, audit: Shield, users: Users, settings: Settings, personal: Users, funds: Coins, appeals: ClipboardCheck }
+  const navIcons: Record<string, any> = { log: ClipboardList, manual: Coins, activities: LibraryBig, certify: ShieldCheck, review: ClipboardCheck, people: Users, audit: Shield, users: Users, settings: Settings, personal: Users, funds: Coins, appeals: ClipboardCheck }
   const pageTitle = tabs.find(([k]) => k === cur)?.[1] || 'ภาพรวมระบบ'
   const navigation = <>{tabs.map(([k, l]) => { const Icon = navIcons[k] || LayoutDashboard; return <button type="button" key={k} title={compactNav ? l : undefined} onClick={() => { void checkForUpdate(); if (k === 'log') setLogPageActivation(v => v + 1); setTab(k); setMobileNav(false) }} className={'sidebar-link ' + (cur === k ? 'active' : '')}><Icon size={19} strokeWidth={1.9}/><span>{l}</span>{cur === k && <span className="sidebar-active-dot"/>}</button> })}</>
   return <MeCtx.Provider value={session.user.id}><AppDialogHost/><ApproverCtx.Provider value={{ role, level: myLevel, username: profile?.username, staffDirectoryId: profile?.staff_directory_id, position: profile?.position, orgRole: profile?.org_role, myUnits, personUser: Object.fromEntries(people.map((p: any) => [p.id, p.user_id])), personUnit: Object.fromEntries(people.map((p: any) => [p.id, p.unit_id])), personLevel }}><div className={'p4p-shell ' + (compactNav ? 'nav-compact' : '')}>
@@ -660,6 +661,7 @@ function Main({ sb, session }: any) {
       {reviewGroup && <MonthFilter month={month} setMonth={setMonth} description="เลือกเดือนสำหรับตรวจสอบ รับรอง และสรุปรายงานของกลุ่มงาน/หน่วยงาน" />}
       {reviewGroup ? (unit != null ? <ReviewPage profile={profile} units={units} sb={sb} people={scope} allPeople={people} unit={unit} month={month} acts={acts} positions={positions} canPrint={cur === 'review'} reportOnly={cur === 'review'} certificationOnly={cur === 'certify'} /> : cur === 'certify' ? <GroupHeadsCertification sb={sb} groupName={reviewGroup} people={people} month={month} acts={acts} /> : <GroupHeadsReport profile={profile} sb={sb} groupName={reviewGroup} people={scope} allPeople={people} month={month} positions={positions} units={units} acts={acts} />) : <div className="card text-center text-sm text-stone-600">กรุณาเลือกกลุ่มงานเพื่อแสดง{cur === 'certify' ? 'รายการรอรับรอง' : 'รายงานหน่วยงาน'}</div>}
     </div>}
+    {cur === 'manual' && <ManualP4PEntry sb={sb} units={directoryUnits} unitOptions={unitOptions} defaultUnit={unit ?? profile.unit_id} month={month} setMonth={setMonth} canChooseUnit={role === 'admin'} />}
     {cur === 'people' && <PersonnelPage sb={sb} positions={positions} units={directoryUnits} reload={loadPeople} />}
     {cur === 'users' && <UsersPage sb={sb} units={units} />}
     {cur === 'settings' && <SettingsPage sb={sb} />}
