@@ -57,7 +57,10 @@ Deno.serve(async (req) => {
         positions: positions.data || [],
         pay_groups: payGroups.data || [],
         baht_per_point: setting.data?.baht_per_point || 0,
-        requests: (requests.data || []).map((q: any) => ({ ...q, staff_name: (staff.data || []).find((person: any) => Number(person.source_row) === Number(q.staff_directory_id)) ? ((staff.data || []).find((person: any) => Number(person.source_row) === Number(q.staff_directory_id)).prefix || '') + (staff.data || []).find((person: any) => Number(person.source_row) === Number(q.staff_directory_id)).first_name + ' ' + (staff.data || []).find((person: any) => Number(person.source_row) === Number(q.staff_directory_id)).last_name : 'ไม่พบรายชื่อ' })),
+        requests: (requests.data || []).map((q: any) => {
+          const person = (staff.data || []).find((item: any) => Number(item.source_row) === Number(q.staff_directory_id))
+          return { ...q, staff_name: person ? `${person.prefix || ''}${person.first_name} ${person.last_name}` : 'ไม่พบรายชื่อ' }
+        }),
         closed: Boolean(closed.data),
         calc_lines: (calc.data?.lines || []).filter((x: any) => Number(x.unit_id) === unitId),
         calc_groups: (calc.data?.groups || []).filter((x: any) => payGroupIds.has(Number(x.pay_group))),
@@ -152,7 +155,7 @@ Deno.serve(async (req) => {
       requirePin()
       await getUnit()
       const month = String(body.month || '')
-      if (!/^\\d{4}-\\d{2}-01$/.test(month)) throw new Error('รูปแบบเดือนไม่ถูกต้อง')
+      if (!/^\d{4}-\d{2}-01$/.test(month)) throw new Error('รูปแบบเดือนไม่ถูกต้อง')
       const { data, error } = await admin.from('p4p_payment_memos').select('*')
         .eq('unit_id', unitId).eq('month', month).order('updated_at', { ascending: false })
       if (error) throw error
