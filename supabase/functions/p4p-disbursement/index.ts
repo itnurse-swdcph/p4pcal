@@ -147,7 +147,7 @@ Deno.serve(async (req) => {
       return json({ success: true, id: data.id })
     }
 
-    if (action === 'admin_add_unit') {
+    const requireAdmin = async () => {
       const authHeader = req.headers.get('Authorization') || ''
       const authenticated = createClient(url, anonKey, {
         global: { headers: { Authorization: authHeader } },
@@ -158,9 +158,58 @@ Deno.serve(async (req) => {
       const { data: profile, error: profileError } = await authenticated.from('profiles')
         .select('role').eq('user_id', userData.user.id).maybeSingle()
       if (profileError || profile?.role !== 'admin') throw new Error('บัญชีนี้ไม่มีสิทธิ์ผู้ดูแลระบบ')
-      const parts = String(body.name || '').split('|')
-      const name = String(parts[0] || '').trim()
-      const parent = String(parts[1] || '').trim()
+      return userData.user
+    }
+
+    if (action === 'admin_roster') {
+      await requireAdmin()
+      const [staff, unitRows] = await Promise.all([
+        admin.from('staff_directory').select('source_row,prefix,first_name,last_name,position,unit_name,active').order('first_name').order('last_name'),
+        admin.from('units').select('id,name,parent_group').order('name'),
+      ])
+      if (staff.error) throw staff.error
+      if (unitRows.error) throw unitRows.error
+      return json({ staff: staff.data || [], units: unitRows.data || [] })
+    }
+
+    if (action === 'admin_update_staff') {
+      await requireAdmin()
+      const sourceRow = Number(body.source_row)
+      const unitName = String(body.unit_name || '').trim()
+      const positionName = String(body.position || '').trim()
+      const { data: unit, error: unitError } = await admin.from('units').select('name,parent_group').eq('name', unitName).maybeSingle()
+      if (unitError || !unit) throw new Error('ไม่พบหน่วยงาน')
+      const { data: position, error: positionError } = await admin.from('positions').select('pay_group').eq('name', positionName).maybeSingle()
+      if (positionError || !position) throw new Error('ไม่พบตำแหน่ง')
+      const { data: group, error: groupError } = await admin.from('pay_groups').select('name').eq('id', position.pay_group).maybeSingle()
+      if (groupError || !group) throw new Error('ไม่พบกลุ่มค่าตอบแทน')
+      const { error } = await admin.from('staff_directory').update({
+        unit_name: unit.name, nursing_group: unit.parent_group || '',
+        position: positionName, staff_group: group.name, active: Boolean(body.active),
+      }).eq('source_row', sourceRow)
+      if (error) throw error
+      return json({ success: true })
+    }
+
+    if (action === 'admin_update_unit') {
+      await requireAdmin()
+      const id = Number(body.unit_id)
+      const name = String(body.name || '').trim()
+      const parent = String(body.parent_group || '').trim()
+      if (!Number.isInteger(id) || id <= 0 || !name || !parent) throw new Error('กรุณากรอกชื่อหน่วยงานและกลุ่มงาน')
+      const { data: current, error: currentError } = await admin.from('units').select('name').eq('id', id).maybeSingle()
+      if (currentError || !current) throw new Error('ไม่พบหน่วยงาน')
+      const { error } = await admin.from('units').update({ name, parent_group: parent }).eq('id', id)
+      if (error) throw error
+      const { error: staffError } = await admin.from('staff_directory').update({ unit_name: name, nursing_group: parent }).eq('unit_name', current.name)
+      if (staffError) throw staffError
+      return json({ success: true })
+    }
+
+    if (action === 'admin_add_unit') {
+      await requireAdmin()
+      const name = String(body.name || '').trim()
+      const parent = String(body.parent_group || '').trim()
       if (!name || !parent) throw new Error('กรุณากรอกชื่อหน่วยงานและกลุ่มงาน')
       const { data, error } = await admin.from('units').insert({ name, parent_group: parent }).select('id').single()
       if (error) throw error
