@@ -20,7 +20,7 @@ create policy p4p_manual_inputs_select on public.p4p_manual_monthly_inputs
 for select to authenticated
 using (
   public.my_role() = 'admin'
-  or (public.my_role() in ('head','group_head') and unit_id = any(public.my_units()))
+  or (public.my_role() in ('head','group_head') and unit_id in (select public.my_units()))
 );
 drop policy if exists p4p_manual_inputs_insert on public.p4p_manual_monthly_inputs;
 create policy p4p_manual_inputs_insert on public.p4p_manual_monthly_inputs
@@ -28,7 +28,7 @@ for insert to authenticated
 with check (
   entered_by = auth.uid()
   and (public.my_role() = 'admin'
-    or (public.my_role() in ('head','group_head') and unit_id = any(public.my_units())))
+    or (public.my_role() in ('head','group_head') and unit_id in (select public.my_units())))
   and exists (
     select 1 from public.staff_directory d
     join public.units u on trim(u.name)=trim(d.unit_name)
@@ -40,12 +40,12 @@ create policy p4p_manual_inputs_update on public.p4p_manual_monthly_inputs
 for update to authenticated
 using (
   public.my_role() = 'admin'
-  or (public.my_role() in ('head','group_head') and unit_id = any(public.my_units()))
+  or (public.my_role() in ('head','group_head') and unit_id in (select public.my_units()))
 )
 with check (
   entered_by = auth.uid()
   and (public.my_role() = 'admin'
-    or (public.my_role() in ('head','group_head') and unit_id = any(public.my_units())))
+    or (public.my_role() in ('head','group_head') and unit_id in (select public.my_units())))
   and exists (
     select 1 from public.staff_directory d
     join public.units u on trim(u.name)=trim(d.unit_name)
